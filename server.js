@@ -11,7 +11,7 @@ app.get('/', (req, res) => {
     res.send('NexusGlobal SMS Bridge is Online 🚀');
 });
 
-// 2. SEND ENDPOINT (Now forwards directly to SMSMobileAPI)
+// 2. SEND ENDPOINT (TxtPanel -> NexusGlobal -> SMSMobileAPI)
 app.post('/api/send', async (req, res) => {
     const { to, message, secret } = req.body;
     
@@ -28,8 +28,8 @@ app.post('/api/send', async (req, res) => {
     try {
         console.log(`+ Relaying SMS to SMSMobileAPI for: ${to}`);
 
-        // We use the SMSMobileAPI V4 endpoint
-        const response = await fetch("https://smsmobileapi.com/api/v4/sms/send", {
+        // Using the updated API subdomain for V4
+        const response = await fetch("https://api.smsmobileapi.com/api/v4/sms/send", {
             method: "POST",
             headers: {
                 "Authorization": `Bearer ${process.env.SMS_MOBILE_API_KEY}`,
@@ -45,14 +45,29 @@ app.post('/api/send', async (req, res) => {
             })
         });
 
-        const result = await response.json();
-
-        if (response.ok) {
-            console.log(`✅ Successfully sent to ${to}. ID: ${result.data?.id || 'N/A'}`);
-            return res.json({ success: true, gateway_id: result.data?.id });
-        } else {
-            console.log(`❌ Gateway rejected request:`, result);
-            return res.status(response.status).json({ success: false, error: result });
+        // We get the raw text first to prevent crashing on HTML error pages
+        const rawResponse = await response.text();
+        
+        try {
+            const result = JSON.parse(rawResponse);
+            
+            if (response.ok) {
+                console.log(`✅ Successfully sent to ${to}. Gateway ID: ${result.data?.id || 'N/A'}`);
+                return res.json({ success: true, gateway_id: result.data?.id });
+            } else {
+                console.log(`❌ Gateway rejected the request. Status: ${response.status}`, result);
+                return res.status(response.status).json({ success: false, gateway_error: result });
+            }
+        } catch (parseError) {
+            // This catches the "Unexpected token <" error and logs the actual HTML snippet
+            console.log(`❌ Gateway returned HTML/Text instead of JSON. Status: ${response.status}`);
+            console.log(`Response Snippet: ${rawResponse.substring(0, 150)}`);
+            
+            return res.status(500).json({ 
+                error: "Gateway returned invalid format (HTML)", 
+                status: response.status,
+                snippet: rawResponse.substring(0, 100)
+            });
         }
 
     } catch (error) {
@@ -60,8 +75,6 @@ app.post('/api/send', async (req, res) => {
         res.status(500).json({ error: "Connection to SMS Gateway failed" });
     }
 });
-
-// NOTE: /api/poll is removed because the cloud API handles delivery automatically.
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
