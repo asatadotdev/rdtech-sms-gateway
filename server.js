@@ -6,57 +6,62 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// This holds your messages until the phone asks for them
-let messageQueue = [];
-
-// 1. HEALTH CHECK (For your Hostinger Cron Job)
+// 1. HEALTH CHECK
 app.get('/', (req, res) => {
-    res.send('RDTech SMS Gateway is Online 🚀');
+    res.send('NexusGlobal SMS Bridge is Online 🚀');
 });
 
-// 2. SEND ENDPOINT (Called by txtpanel.com)
-app.post('/api/send', (req, res) => {
+// 2. SEND ENDPOINT (Now forwards directly to SMSMobileAPI)
+app.post('/api/send', async (req, res) => {
     const { to, message, secret } = req.body;
     
     // Security Check
     if (secret !== process.env.GATEWAY_SECRET) {
-        return res.status(403).json({ error: 'Unauthorized: Secret mismatch' });
+        console.log("! Unauthorized attempt: Secret mismatch");
+        return res.status(403).json({ error: 'Unauthorized' });
     }
     
     if (!to || !message) {
-        return res.status(400).json({ error: 'Missing to or message' });
+        return res.status(400).json({ error: 'Missing recipient or message' });
     }
 
-    const newMessage = {
-        id: Date.now().toString(),
-        to,
-        message,
-        timestamp: new Date().toISOString()
-    };
+    try {
+        console.log(`+ Relaying SMS to SMSMobileAPI for: ${to}`);
 
-    messageQueue.push(newMessage);
-    console.log(`+ Added to queue for ${to}`);
-    res.json({ success: true, queueId: newMessage.id });
+        // We use the SMSMobileAPI V4 endpoint
+        const response = await fetch("https://smsmobileapi.com/api/v4/sms/send", {
+            method: "POST",
+            headers: {
+                "Authorization": `Bearer ${process.env.SMS_MOBILE_API_KEY}`,
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            },
+            body: JSON.stringify({
+                mobile: to,
+                message: message,
+                device: process.env.SMS_MOBILE_DEVICE_ID,
+                sim: 1,
+                priority: 1
+            })
+        });
+
+        const result = await response.json();
+
+        if (response.ok) {
+            console.log(`✅ Successfully sent to ${to}. ID: ${result.data?.id || 'N/A'}`);
+            return res.json({ success: true, gateway_id: result.data?.id });
+        } else {
+            console.log(`❌ Gateway rejected request:`, result);
+            return res.status(response.status).json({ success: false, error: result });
+        }
+
+    } catch (error) {
+        console.error("! Network Error connecting to SMSMobileAPI:", error.message);
+        res.status(500).json({ error: "Connection to SMS Gateway failed" });
+    }
 });
 
-// 3. POLL ENDPOINT (Called by your Android Phone)
-app.get('/api/poll', (req, res) => {
-    const secret = req.headers['x-gateway-secret'];
-    
-    if (secret !== process.env.GATEWAY_SECRET) {
-        return res.status(403).json({ error: 'Unauthorized' });
-    }
-
-    // Send all pending messages and clear the queue
-    const pending = [...messageQueue];
-    messageQueue = []; 
-    
-    if (pending.length > 0) {
-        console.log(`- Dispatched ${pending.length} messages to Android device`);
-    }
-    
-    res.json(pending);
-});
+// NOTE: /api/poll is removed because the cloud API handles delivery automatically.
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
