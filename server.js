@@ -29,7 +29,7 @@ app.post('/api/send', async (req, res) => {
         console.log(`+ Relaying SMS to SMSMobileAPI for: ${to}`);
 
         // Using the updated API subdomain for V4
-        const response = await fetch("https://api.smsmobileapi.com/api/v4/sms/send", {
+        const response = await fetch("https://api.smsmobileapi.com/api/v3/sms/send", {
             method: "POST",
             headers: {
                 "Authorization": `Bearer ${process.env.SMS_MOBILE_API_KEY}`,
